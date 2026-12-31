@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   package:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 35
     env:
       SOURCE: 52d9e96a1da598c8fa4012ddde3af22a944d56a1
@@ -34,12 +34,16 @@ jobs:
           set -euo pipefail
           test "$(git -C macPad rev-parse HEAD)" = "$SOURCE"
           if [[ -L "$(brew --prefix)/bin/openssl" && "$(readlink "$(brew --prefix)/bin/openssl")" == *openssl@1.1/* ]]; then
-            brew unlink openssl@1.1
+            brew unlink openssl@1.1 || echo "Old OpenSSL link still present"
           fi
-          brew install make ldid
+          if ! brew install make ldid 2>&1 | tee "$RUNNER_TEMP/brew.log"; then
+            grep -Fq 'is a symlink belonging to openssl@1.1' "$RUNNER_TEMP/brew.log" || exit 1
+            echo "Checking installed tools despite the legacy openssl link"
+          fi
           if ! command -v xz >/dev/null; then brew install xz; fi
           gmake --version
           command -v ldid
+          otool -L "$(command -v ldid)"
           xz --version
           echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
           sudo xcode-select -s /Library/Developer/CommandLineTools
