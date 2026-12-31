@@ -1,0 +1,109 @@
+name: Build macPad 52d9e96
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/build.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: macos-15-intel
+    timeout-minutes: 35
+    env:
+      SOURCE: 52d9e96a1da598c8fa4012ddde3af22a944d56a1
+      THEOS_REF: 86ef9717c65f587ed636d481ed7737861ef79597
+      SDK_REF: 87295f1333980f7d0d6f69a0c6ba57fa11fe5c6d
+      THEOS: ${{ github.workspace }}/theos
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+    steps:
+      - name: Check out the upstream revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: DCMMC/macPad
+          ref: ${{ env.SOURCE }}
+          path: macPad
+          persist-credentials: false
+
+      - name: Prepare the compiler and pinned SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C macPad rev-parse HEAD)" = "$SOURCE"
+          brew install make ldid xz
+          echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
+          sudo xcode-select -s /Library/Developer/CommandLineTools
+          xcrun clang --version
+          git init -q "$THEOS"
+          git -C "$THEOS" remote add origin https://github.com/theos/theos.git
+          git -C "$THEOS" fetch -q --depth=1 origin "$THEOS_REF"
+          git -C "$THEOS" checkout -q --detach FETCH_HEAD
+          git -C "$THEOS" submodule update --init --recursive --depth=1 --jobs=4
+          mkdir -p "$THEOS/sdks"
+          sdk="$RUNNER_TEMP/ios-sdk"
+          git init -q "$sdk"
+          git -C "$sdk" remote add origin https://github.com/theos/sdks.git
+          git -C "$sdk" sparse-checkout set --no-cone /iPhoneOS16.5.sdk/
+          git -C "$sdk" fetch -q --depth=1 --filter=blob:none origin "$SDK_REF"
+          git -C "$sdk" checkout -q --detach FETCH_HEAD
+          test -s "$sdk/iPhoneOS16.5.sdk/SDKSettings.plist"
+          mv "$sdk/iPhoneOS16.5.sdk" "$THEOS/sdks/"
+          ln -sfn "$(xcrun --sdk macosx --show-sdk-path)" "$THEOS/sdks/MacOSX$(xcrun --sdk macosx --show-sdk-version).sdk"
+          test "$(git -C "$sdk" rev-parse HEAD)" = "$SDK_REF"
+          test "$(git -C "$THEOS" rev-parse HEAD)" = "$THEOS_REF"
+
+      - name: Compile the package without deployment
+        working-directory: macPad
+        shell: bash
+        run: |
+          set -euo pipefail
+          gmake FINALPACKAGE=1 STRIP=0 OPTFLAG=-O2 THEOS_PACKAGE_SCHEME=rootless GO_EASY_ON_ME=1 package
+
+      - name: Verify architecture and collect build outputs
+        working-directory: macPad
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/macpad-output"
+          mkdir -p "$out"
+          pkgs=(packages/*.deb)
+          test "${#pkgs[@]}" = 1
+          test -s "${pkgs[0]}"
+          cp "${pkgs[0]}" "$out/"
+          window=.theos/_/var/jb/Library/MobileSubstrate/DynamicLibraries/MacWSWindowing.dylib
+          if ! test -s "$window"; then
+            window=$(find .theos MacWSWindowing -type f -name MacWSWindowing.dylib ! -path '*/arm64/*' -print -quit)
+          fi
+          test -s "$window"
+          lipo "$window" -verify_arch arm64e
+          cp .theos/obj/libmachook.dylib "$out/libmachook.dylib"
+          python3 misc/set_macos_version.py "$out/libmachook.dylib"
+          ldid -S "$out/libmachook.dylib"
+          codesign -f -s - "$out/libmachook.dylib"
+          codesign --verify "$out/libmachook.dylib"
+          lipo "$out/libmachook.dylib" -verify_arch arm64 arm64e
+          git archive --format=tar.gz --prefix=macPad-52d9e96/ -o "$out/source.tar.gz" "$SOURCE"
+          {
+            echo "DCMMC/macPad $SOURCE"
+            echo "theos/theos $THEOS_REF"
+            echo "theos/sdks $SDK_REF"
+            echo "Runner $RUNNER_OS $RUNNER_ARCH"
+            xcrun clang --version
+            lipo -archs "$window"
+            lipo -archs "$out/libmachook.dylib"
+          } > "$out/build.txt"
+          cd "$out"
+          shasum -a 256 *.deb libmachook.dylib source.tar.gz build.txt > SHA256SUMS
+          shasum -a 256 -c SHA256SUMS
+
+      - name: Keep the build for one day
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: macPad-52d9e96
+          path: ${{ runner.temp }}/macpad-output/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
