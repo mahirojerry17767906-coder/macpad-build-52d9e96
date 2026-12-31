@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   package:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 35
     env:
       SOURCE: 52d9e96a1da598c8fa4012ddde3af22a944d56a1
@@ -33,7 +33,14 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git -C macPad rev-parse HEAD)" = "$SOURCE"
-          brew install make ldid xz
+          if [[ -L "$(brew --prefix)/bin/openssl" && "$(readlink "$(brew --prefix)/bin/openssl")" == *openssl@1.1/* ]]; then
+            brew unlink openssl@1.1
+          fi
+          brew install make ldid
+          if ! command -v xz >/dev/null; then brew install xz; fi
+          gmake --version
+          command -v ldid
+          xz --version
           echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
           sudo xcode-select -s /Library/Developer/CommandLineTools
           xcrun clang --version
