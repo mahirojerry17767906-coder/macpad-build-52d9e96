@@ -14,8 +14,8 @@ jobs:
     timeout-minutes: 35
     env:
       SOURCE: 52d9e96a1da598c8fa4012ddde3af22a944d56a1
-      THEOS_REF: 86ef9717c65f587ed636d481ed7737861ef79597
-      SDK_REF: 87295f1333980f7d0d6f69a0c6ba57fa11fe5c6d
+      THEOS_REF: bdd2cd1d2fb7b749d43e4bd97df2e36fa2343bdd
+      SDK_REF: 0222fd5413cf4b9af096f37b4621afa2688572f7
       THEOS: ${{ github.workspace }}/theos
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
@@ -53,6 +53,7 @@ jobs:
           git -C "$THEOS" fetch -q --depth=1 origin "$THEOS_REF"
           git -C "$THEOS" checkout -q --detach FETCH_HEAD
           git -C "$THEOS" submodule update --init --recursive --depth=1 --jobs=4
+          test -s "$THEOS/vendor/include/IOKit/IOKitLib.h"
           mkdir -p "$THEOS/sdks"
           sdk="$RUNNER_TEMP/ios-sdk"
           git init -q "$sdk"
